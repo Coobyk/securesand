@@ -233,6 +233,12 @@ function userPrompt(ctx: AgentContext): string {
             .join(', '),
       );
     }
+    if ((s.ip_addresses || []).length > 0) {
+      parts.push(
+        'Literal IPv4 addresses in source (static indicators only; check context): ' +
+          Array.from(new Set((s.ip_addresses || []).map((entry) => entry.ip))).slice(0, 30).join(', '),
+      );
+    }
     if (s.readme) {
       parts.push('README excerpt:\n' + s.readme.slice(0, 1200));
     }

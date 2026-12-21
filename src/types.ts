@@ -181,6 +181,7 @@ export interface StaticScan {
   readme: string;
   patterns: StaticPattern[];
   urls: Array<{ url: string; file: string }>;
+  ip_addresses?: Array<{ ip: string; file: string; line: number }>;
   domains: string[];
   primary_kind: string;
   suggested_steps: string[];

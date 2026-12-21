@@ -27,6 +27,19 @@ export function resolveInput(rawInput: string): ResolvedInput {
     };
   }
 
+  // Common GitHub shorthand, e.g. `sharkdp/fd`.
+  const shorthand = raw.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/);
+  if (shorthand) {
+    const [, owner, repoInput] = shorthand;
+    const repo = repoInput.replace(/\.git$/i, '');
+    return {
+      raw,
+      kind: 'repo',
+      label: `GitHub repo ${owner}/${repo}`,
+      fetch: { mode: 'git', url: `https://github.com/${owner}/${repo}.git` },
+    };
+  }
+
   // single-token http(s) URL
   if (/^https?:\/\/\S+$/i.test(raw)) {
     let u: URL;

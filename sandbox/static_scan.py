@@ -82,6 +82,7 @@ PATTERNS = [
 
 COMPILED = [(pid, sev, cat, desc, re.compile(rx)) for pid, sev, cat, desc, rx in PATTERNS]
 URL_RE = re.compile(r"https?://[^\s'\"<>)\]}]+", re.I)
+IPV4_RE = re.compile(r"(?<![\w.])(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}(?![\w.])")
 
 
 def is_binary(b):
@@ -128,6 +129,7 @@ def main():
         "readme": "",
         "patterns": [],
         "urls": [],
+        "ip_addresses": [],
         "domains": [],
         "primary_kind": "unknown",
         "suggested_steps": [],
@@ -147,6 +149,8 @@ def main():
     matches = {}
     urls = []
     url_seen = set()
+    ip_addresses = []
+    ip_seen = set()
     total_read = 0
     text_files = []
     manifests = {}
@@ -206,7 +210,15 @@ def main():
                 url_seen.add(u)
                 urls.append({"url": u, "file": rel})
 
+        for line_no, line in enumerate(text.splitlines(), 1):
+            for m in IPV4_RE.finditer(line):
+                ip = m.group(0)
+                if ip not in ip_seen and len(ip_addresses) < 120:
+                    ip_seen.add(ip)
+                    ip_addresses.append({"ip": ip, "file": rel, "line": line_no})
+
     out["urls"] = urls
+    out["ip_addresses"] = ip_addresses
     out["previews"].update(manifests)
     domains = sorted({re.sub(r"^https?://([^/:]+).*$", r"\1", u["url"]).lower() for u in urls})
     out["domains"] = domains[:80]

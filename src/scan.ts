@@ -26,6 +26,7 @@ const EMPTY_STATIC: StaticScan = {
   readme: '',
   patterns: [],
   urls: [],
+  ip_addresses: [],
   domains: [],
   primary_kind: 'unknown',
   suggested_steps: [],

@@ -1777,6 +1777,13 @@ function renderReport(report) {
     }
     staticPanel.append(fold);
   }
+  if ((st.ip_addresses || []).length > 0) {
+    const fold = h('details', { class: 'fold' }, h('summary', { text: `IP addresses found in source (${st.ip_addresses.length})` }));
+    for (const entry of st.ip_addresses.slice(0, 80)) {
+      fold.append(h('div', { class: 'static-match' }, h('span', { class: 'loc', text: `${entry.file}:${entry.line}` }), entry.ip));
+    }
+    staticPanel.append(fold);
+  }
   const previews = st.previews || {};
   const previewKeys = Object.keys(previews);
   if (previewKeys.length > 0) {
