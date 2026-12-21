@@ -701,7 +701,10 @@ def parse_pcap(path, acc):
                 pname = "udp"
             key = (pname, src, sport, dst, dport)
             is_dns = pname == "udp" and (sport == 53 or dport == 53)
-            if allowed_ips and not is_dns and src not in allowed_ips and dst not in allowed_ips:
+            # With no traced outbound connections, treat packet capture as
+            # background sandbox traffic rather than attributing it to the
+            # artifact. DNS is retained separately as supplemental evidence.
+            if not is_dns and (src not in allowed_ips and dst not in allowed_ips):
                 continue
             fl = flows.setdefault(key, {"packets": 0, "bytes": 0})
             fl["packets"] += 1
