@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +13,13 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(HERE, '..', 'public');
 const SANDBOX_DIR = path.join(HERE, '..', 'sandbox');
 const SANDBOX_SCRIPT_FILES = ['decoys.sh', 'run_monitored.sh', 'evidence.py', 'static_scan.py'];
+const BUILD_COMMIT = process.env.SECURESAND_COMMIT || (() => {
+  try {
+    return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: path.join(HERE, '..'), encoding: 'utf8' }).trim();
+  } catch {
+    return 'local';
+  }
+})();
 
 let sandboxScriptsCache: Promise<Record<string, string>> | null = null;
 function loadSandboxScripts(): Promise<Record<string, string>> {
@@ -228,7 +236,7 @@ export function createServer(): http.Server {
 
     try {
       if (pathname === '/api/health' && method === 'GET') {
-        sendJson(res, 200, { ok: true, version: APP_VERSION });
+        sendJson(res, 200, { ok: true, version: APP_VERSION, commit: BUILD_COMMIT });
         return;
       }
 
@@ -236,6 +244,7 @@ export function createServer(): http.Server {
         const envLlm = llmFromEnv();
         sendJson(res, 200, {
           version: APP_VERSION,
+          commit: BUILD_COMMIT,
           presets: LLM_PRESETS,
           env: {
             computeKey: Boolean(process.env.COMPUTE_API_KEY),

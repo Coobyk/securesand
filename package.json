@@ -3,13 +3,17 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "bin": {
+    "securesand": "./bin/securesand.ts"
+  },
   "description": "Paste a URL, GitHub repo, or install script. SecureSand runs it in a disposable ComputeSDK sandbox and reports what it does.",
   "scripts": {
     "start": "node src/server.ts",
     "dev": "node --watch src/server.ts",
     "test": "node --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "deploy": "wrangler deploy"
+    "cli": "node bin/securesand.ts",
+    "deploy": "node scripts/deploy.js"
   },
   "engines": {
     "node": ">=22.6"

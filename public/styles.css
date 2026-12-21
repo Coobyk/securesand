@@ -996,6 +996,47 @@ details.fold[open] > summary { margin-bottom: 9px; color: var(--text); }
   overflow-y: auto;
   min-height: 0;
 }
+.about-build {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.about-build > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  background: rgba(0, 0, 0, 0.18);
+}
+.about-build > div > span,
+.about-install p {
+  color: var(--muted);
+  font-size: 12px;
+}
+.about-commit {
+  width: fit-content;
+  font-family: var(--mono);
+}
+.about-commit[aria-disabled="true"] {
+  color: var(--text-2);
+  pointer-events: none;
+}
+.about-install {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.about-install h3,
+.about-install p {
+  margin: 0;
+}
+.about-install h3 {
+  font-size: 14px;
+}
+.about-install .code-block {
+  font-size: 11px;
+}
 .panel-sub {
   margin: 0;
   color: var(--muted);

@@ -22,6 +22,7 @@ interface Fetcher {
 
 interface Env {
   ASSETS?: Fetcher;
+  SECURESAND_COMMIT?: string;
 }
 
 interface ExecutionContext {
@@ -174,13 +175,14 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext): Pro
   const method = request.method.toUpperCase();
 
   if (pathname === '/api/health' && method === 'GET') {
-    return json(200, { ok: true, version: APP_VERSION });
+    return json(200, { ok: true, version: APP_VERSION, commit: env.SECURESAND_COMMIT || 'unknown' });
   }
 
   if (pathname === '/api/config' && method === 'GET') {
     const envLlm = llmFromEnv();
     return json(200, {
       version: APP_VERSION,
+      commit: env.SECURESAND_COMMIT || 'unknown',
       presets: LLM_PRESETS,
       env: {
         computeKey: Boolean(envGet('COMPUTE_API_KEY')),

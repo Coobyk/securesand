@@ -38,6 +38,9 @@
         <button id="open-settings" class="nav-btn" type="button" aria-expanded="false" aria-controls="panel-section">
           Settings
         </button>
+        <button id="open-about" class="nav-btn" type="button" aria-expanded="false" aria-controls="panel-section">
+          About
+        </button>
       </nav>
 
       <section id="panel-section" class="panel-section hidden" aria-live="polite">
@@ -126,6 +129,26 @@
                 <button id="clear-history" class="link-btn" type="button">Clear</button>
               </div>
               <div id="history-list" class="history-list"></div>
+            </div>
+
+            <div id="panel-about" class="panel-body">
+              <p class="panel-sub">SecureSand runs the scan controller locally or on the hosted site. Artifacts execute inside disposable ComputeSDK sandboxes.</p>
+              <div class="about-build">
+                <div><span>Version</span><code id="about-version">Loading…</code></div>
+                <div><span>Commit</span><a id="about-commit" class="about-commit" href="#" target="_blank" rel="noreferrer">Loading…</a></div>
+              </div>
+              <section class="about-install">
+                <h3>Install the local CLI</h3>
+                <p>Requires Node.js 22.6 or newer. From a terminal:</p>
+                <pre class="code-block"><code>git clone https://github.com/Coobyk/securesand.git
+cd securesand
+npm install
+npm link</code></pre>
+                <p>Set your ComputeSDK key, then scan a repo, URL, or command:</p>
+                <pre class="code-block"><code>export COMPUTE_API_KEY='csk_…'
+securesand sharkdp/fd</code></pre>
+                <p class="panel-sub">The CLI and analysis run on your computer. The artifact still runs in a disposable ComputeSDK sandbox.</p>
+              </section>
             </div>
           </div>
 

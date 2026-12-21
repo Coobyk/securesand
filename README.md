@@ -40,6 +40,21 @@ bun start          # or: node src/server.ts
 
 Open <http://127.0.0.1:3000>. Paste a link, repo, script, or `curl | sh` command into the centered pill and click the arrow; if no Compute SDK key is saved, SecureSand asks for one right below the input. While scanning, the page shows only a progress bar, percentage, and time estimate; steps and logs sit behind **Details**. Finished scans show a **Safe / Questionable / Unsafe** verdict and checklist, with full findings, network, files, runs, analyst notes, and raw logs behind **Advanced details**. You can also configure the key and optional LLM analyst in **Settings**. History and Settings sit below the input pill; reports are saved locally.
 
+### Local CLI
+
+The CLI runs the scan controller on your computer and uses the same disposable ComputeSDK sandbox for executing artifacts.
+
+```bash
+git clone https://github.com/Coobyk/securesand.git
+cd securesand
+npm install
+npm link
+export COMPUTE_API_KEY='csk_…'
+securesand sharkdp/fd
+```
+
+Pass a URL, `owner/repo`, command, or script as the final argument. Use `securesand --json <input>` for a JSON report, or `securesand --help` for options. The key stays in your shell environment and is not saved by the CLI.
+
 ## Deploying
 
 The hosted instance runs at **<https://securesand.coobyk.com>** (Cloudflare Workers with static assets, custom domain on `coobyk.com`). The Worker fallback is also available at <https://securesand.coobyk.workers.dev>.
@@ -91,6 +106,9 @@ src/
   agent.ts      LLM tool-calling analyst loop (list/read/inspect/run/background/evidence/finish)
   analyze.ts    Deterministic rule engine, verdict scoring, LLM evidence brief
   types.ts      Shared types (Evidence, StaticScan, ScanReport, ScanEvent, …)
+
+bin/
+  securesand.ts  Local CLI entry point
 
 sandbox/
   decoys.sh          Plants fake credentials/canaries in the sandbox home + workspace .env
@@ -167,7 +185,7 @@ The end-to-end test spins up a mock ComputeSDK API server that emulates `POST /s
 
 - **Heuristic verdicts**: a `clean` verdict is not a guarantee — artifacts can behave differently based on environment, timing, or user interaction, and static rules/decoy detection are not exhaustive.
 - **No browser rendering**: HTML artifacts are statically inspected but not opened in a browser, so client-side-only behavior is not observed.
-- **No CLI yet**: this is a website-first project; the CLI is deferred.
+- **Local CLI**: `npm link` installs the `securesand` command from a clone; scans use the local Node backend and the configured ComputeSDK sandbox.
 - **LLM optional**: without an LLM key the analyst is deterministic; with a key the LLM only adds narrative and tool-driven probing, while the verdict remains evidence-based.
 - **Sandbox images vary by provider**: SecureSand installs missing `strace`/`tcpdump` and creates an unprivileged user when it has root, but package installation requires the sandbox to have network access and a supported package manager. If `strace` cannot be installed, the scan still runs with snapshot/static evidence and says so in the logs.
 - **Hosted runtime limits**: on Cloudflare Workers Free, a scan shares the per-request 10 ms CPU and 50-subrequest budgets. Deterministic scans fit; long LLM agent runs may hit the subrequest cap, so Workers Paid is recommended if you use the LLM analyst heavily. If the Worker is interrupted before its idle reaper runs, the sandbox is still bounded by its ComputeSDK lifetime timeout (up to ~8 minutes) rather than leaking indefinitely.

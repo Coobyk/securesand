@@ -483,13 +483,11 @@ let panelHeightTimer = 0;
 function setPanelNav(active) {
   const hist = $('#open-history');
   const sett = $('#open-settings');
-  if (hist) {
-    hist.classList.toggle('is-active', active === 'history');
-    hist.setAttribute('aria-expanded', active === 'history' ? 'true' : 'false');
-  }
-  if (sett) {
-    sett.classList.toggle('is-active', active === 'settings');
-    sett.setAttribute('aria-expanded', active === 'settings' ? 'true' : 'false');
+  const about = $('#open-about');
+  for (const [button, kind] of [[hist, 'history'], [sett, 'settings'], [about, 'about']]) {
+    if (!button) continue;
+    button.classList.toggle('is-active', active === kind);
+    button.setAttribute('aria-expanded', active === kind ? 'true' : 'false');
   }
 }
 
@@ -505,6 +503,23 @@ function measureSettingsBodyHeight() {
   settings.classList.toggle('is-active', wasActive);
   if (h > 0) settingsBodyHeight = h;
   return settingsBodyHeight || h;
+}
+
+function renderAboutInfo() {
+  const version = $('#about-version');
+  const commit = $('#about-commit');
+  if (version) version.textContent = state.config?.version ? `v${state.config.version}` : 'local';
+  if (commit) {
+    const sha = String(state.config?.commit || 'local');
+    commit.textContent = sha;
+    if (/^[a-f0-9]{7,40}$/i.test(sha)) {
+      commit.href = `https://github.com/Coobyk/securesand/commit/${encodeURIComponent(sha)}`;
+      commit.removeAttribute('aria-disabled');
+    } else {
+      commit.removeAttribute('href');
+      commit.setAttribute('aria-disabled', 'true');
+    }
+  }
 }
 
 function measureBodyHeight(el) {
@@ -553,21 +568,24 @@ function applyHistoryMaxHeight() {
 function showPanelBody(kind, animate) {
   const settings = $('#panel-settings');
   const history = $('#panel-history');
+  const about = $('#panel-about');
   const title = $('#panel-title');
   const wrap = $('#panel-body-wrap');
-  if (!settings || !history || !title || !wrap) return;
+  if (!settings || !history || !about || !title || !wrap) return;
 
   if (kind === 'history') renderHistory();
+  if (kind === 'about') renderAboutInfo();
 
   if (!settingsBodyHeight) measureSettingsBodyHeight();
   applyHistoryMaxHeight();
 
   const startH = wrap.getBoundingClientRect().height || wrap.offsetHeight || 0;
-  const targetEl = kind === 'settings' ? settings : history;
-  const otherEl = kind === 'settings' ? history : settings;
+  const panels = { settings, history, about };
+  const targetEl = panels[kind];
+  const otherEls = Object.values(panels).filter((el) => el !== targetEl);
 
   // Measure target natural height (history list already capped).
-  otherEl.classList.remove('is-active');
+  for (const el of otherEls) el.classList.remove('is-active');
   targetEl.classList.add('is-measuring');
   targetEl.classList.remove('is-active');
   let endH = Math.ceil(targetEl.scrollHeight);
@@ -578,7 +596,7 @@ function showPanelBody(kind, animate) {
     endH = Math.min(endH, settingsBodyHeight);
   }
 
-  title.textContent = kind === 'settings' ? 'Settings' : 'History';
+  title.textContent = kind === 'settings' ? 'Settings' : kind === 'history' ? 'History' : 'About';
   panelKind = kind;
   setPanelNav(kind);
   const foot = $('#panel-foot');
@@ -589,7 +607,7 @@ function showPanelBody(kind, animate) {
 
   if (animate && startH > 0) {
     setPanelBodyHeight(startH, false);
-    otherEl.classList.remove('is-active');
+    for (const el of otherEls) el.classList.remove('is-active');
     targetEl.classList.add('is-active');
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
@@ -597,7 +615,7 @@ function showPanelBody(kind, animate) {
       });
     });
   } else {
-    otherEl.classList.remove('is-active');
+    for (const el of otherEls) el.classList.remove('is-active');
     targetEl.classList.add('is-active');
     setPanelBodyHeight(endH, animate);
   }
@@ -629,8 +647,10 @@ function closePanel() {
       panel.classList.add('hidden');
       const settings = $('#panel-settings');
       const history = $('#panel-history');
+      const about = $('#panel-about');
       settings?.classList.remove('is-active');
       history?.classList.remove('is-active');
+      about?.classList.remove('is-active');
       $('#panel-foot')?.classList.add('hidden');
     }, 360);
   }
@@ -652,7 +672,7 @@ function openPanel(kind) {
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
         panel.classList.add('is-open');
-        const active = kind === 'settings' ? $('#panel-settings') : $('#panel-history');
+        const active = $(`#panel-${kind}`);
         const h = active ? Math.ceil(active.scrollHeight) : 0;
         const end = kind === 'history' && settingsBodyHeight ? Math.min(h || settingsBodyHeight, settingsBodyHeight) : h;
         setPanelBodyHeight(end || settingsBodyHeight || 200, true);
@@ -671,6 +691,14 @@ function openHistory() {
     return;
   }
   openPanel('history');
+}
+
+function openAbout() {
+  if (panelKind === 'about' && $('#panel-section')?.classList.contains('is-open')) {
+    closePanel();
+    return;
+  }
+  openPanel('about');
 }
 
 function closeHistory() {
@@ -1862,6 +1890,7 @@ async function loadConfig() {
       const cfg = await res.json();
       state.config = cfg;
       if (cfg.presets && Object.keys(cfg.presets).length > 0) state.presets = cfg.presets;
+      renderAboutInfo();
     }
   } catch {
     // keep fallbacks
@@ -2115,6 +2144,7 @@ function wire() {
   $('#cancel-scan').addEventListener('click', cancelScan);
   $('#open-settings').addEventListener('click', openSettings);
   $('#open-history').addEventListener('click', openHistory);
+  $('#open-about').addEventListener('click', openAbout);
   $('#close-panel')?.addEventListener('click', closePanel);
   $('#key-gate-form').addEventListener('submit', saveGateKey);
   $('#save-settings').addEventListener('click', saveSettingsFromModal);
