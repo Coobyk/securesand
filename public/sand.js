@@ -5,6 +5,8 @@ const SHADES = 64;
 const FALLING_SHADE = 0.84;
 const FALL_SPEED = 40;
 const FALL_STEP = 1 / FALL_SPEED;
+const EASTER_EGG_HOLD_MS = 5000;
+const EASTER_EGG_SPEED_MULTIPLIER = 4;
 const SPAWN_RATE = 18;
 const LIGHT_BLEND_TAU = 1.6;
 const LIGHT_REFRESH_MS = 180;
@@ -77,6 +79,8 @@ export function initSandBackground() {
   let resizeTimer = 0;
   let lightAge = 0;
   let heightsDirty = true;
+  let spaceDownAt = 0;
+  let speedBoost = false;
 
   let offCanvas = null;
   let offCtx = null;
@@ -447,14 +451,19 @@ export function initSandBackground() {
       spawnPasses();
     }
 
+    if (spaceDownAt && !speedBoost && now - spaceDownAt >= EASTER_EGG_HOLD_MS) {
+      speedBoost = true;
+    }
+    const fallStep = FALL_STEP / (speedBoost ? EASTER_EGG_SPEED_MULTIPLIER : 1);
     fallAcc += dt;
     let steps = 0;
-    while (fallAcc >= FALL_STEP && steps < 6) {
-      fallAcc -= FALL_STEP;
+    const maxSteps = speedBoost ? 24 : 6;
+    while (fallAcc >= fallStep && steps < maxSteps) {
+      fallAcc -= fallStep;
       fallTick();
       steps++;
     }
-    if (steps === 6) fallAcc = 0;
+    if (steps === maxSteps) fallAcc = 0;
 
     while (burstQueue.length) {
       const b = burstQueue.shift();
@@ -481,6 +490,26 @@ export function initSandBackground() {
   }
 
   resize();
+  function isTypingTarget(target) {
+    return target instanceof HTMLElement && (
+      target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)
+    );
+  }
+  window.addEventListener('keydown', (event) => {
+    if (event.code !== 'Space' || event.repeat || isTypingTarget(event.target)) return;
+    event.preventDefault();
+    spaceDownAt = performance.now();
+    speedBoost = false;
+  });
+  window.addEventListener('keyup', (event) => {
+    if (event.code !== 'Space') return;
+    spaceDownAt = 0;
+    speedBoost = false;
+  });
+  window.addEventListener('blur', () => {
+    spaceDownAt = 0;
+    speedBoost = false;
+  });
   window.addEventListener('resize', () => {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(resize, 160);
