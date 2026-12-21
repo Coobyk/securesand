@@ -179,6 +179,44 @@ export function initSandBackground() {
     heightsDirty = false;
   }
 
+  // Keep the settled surface at the cellular sand angle of repose: adjacent
+  // columns may differ by at most one sand cell. Random falling can otherwise
+  // leave isolated two-cell ledges when several grains settle in one tick.
+  function relaxSurface() {
+    if (heightsDirty) rebuildHeights();
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (let col = 0; col < cols; col++) {
+        for (const dir of [-1, 1]) {
+          const neighbor = col + dir;
+          if (neighbor < 0 || neighbor >= cols || heights[col] <= heights[neighbor] + 1) continue;
+
+          const fromRow = rows - heights[col];
+          const toRow = rows - 1 - heights[neighbor];
+          if (fromRow < 0 || toRow < 0 || toRow >= rows) continue;
+          const from = fromRow * cols + col;
+          const to = toRow * cols + neighbor;
+          if (!grid[from] || fallingFlag[from] || grid[to]) continue;
+
+          const grain = grid[from];
+          remove(from);
+          grid[to] = grain;
+          fallingFlag[to] = 0;
+          lightCur[to] = 0.35;
+          lightTgt[to] = darkness(neighbor, toRow);
+          heights[col]--;
+          heights[neighbor]++;
+          heightsDirty = false;
+          paint(to);
+          changed = true;
+          break;
+        }
+        if (changed) break;
+      }
+    }
+  }
+
   // 0 bright … 1 dark. Soft slope faces + gentle top→bottom depth.
   function darkness(col, row) {
     const sL = smoothH[col > 0 ? col - 1 : 0];
@@ -346,6 +384,7 @@ export function initSandBackground() {
     lightCur[idx] = 0.35;
     lightTgt[idx] = darkness(col, row);
     paint(idx);
+    relaxSurface();
   }
 
   function fallTick() {
