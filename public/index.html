@@ -140,10 +140,13 @@
               <section class="about-install">
                 <h3>Install the local CLI</h3>
                 <p>Requires Node.js 22.6 or newer. From a terminal:</p>
-                <pre class="code-block"><code>git clone https://github.com/Coobyk/securesand.git
+                <div class="about-code">
+                  <button id="copy-cli-install" class="copy-command" type="button" aria-label="Copy CLI install commands" title="Copy install commands"></button>
+                  <pre id="cli-install-commands" class="code-block"><code>git clone https://github.com/Coobyk/securesand.git
 cd securesand
-npm install
-npm link</code></pre>
+bun install
+bun link</code></pre>
+                </div>
                 <p>Set your ComputeSDK key, then scan a repo, URL, or command:</p>
                 <pre class="code-block"><code>export COMPUTE_API_KEY='csk_…'
 securesand sharkdp/fd</code></pre>

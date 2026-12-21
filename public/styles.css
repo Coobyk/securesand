@@ -1037,6 +1037,32 @@ details.fold[open] > summary { margin-bottom: 9px; color: var(--text); }
 .about-install .code-block {
   font-size: 11px;
 }
+.about-code {
+  position: relative;
+}
+.about-code .code-block {
+  padding-right: 42px;
+}
+.copy-command {
+  position: absolute;
+  z-index: 1;
+  top: 5px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--line-soft);
+  border-radius: 0;
+  color: var(--text-2);
+  background: #101012;
+  cursor: pointer;
+}
+.copy-command:hover {
+  color: var(--amber);
+  border-color: var(--amber-deep);
+}
 .panel-sub {
   margin: 0;
   color: var(--muted);

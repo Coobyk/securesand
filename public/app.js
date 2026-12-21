@@ -701,6 +701,39 @@ function openAbout() {
   openPanel('about');
 }
 
+async function copyCliInstallCommands() {
+  const button = $('#copy-cli-install');
+  const code = $('#cli-install-commands');
+  if (!button || !code) return;
+  const value = code.innerText.trim();
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value);
+    } else {
+      const field = document.createElement('textarea');
+      field.value = value;
+      field.style.position = 'fixed';
+      field.style.opacity = '0';
+      document.body.append(field);
+      field.select();
+      const copied = document.execCommand('copy');
+      field.remove();
+      if (!copied) throw new Error('Clipboard copy was unavailable');
+    }
+    button.replaceChildren(iconEl('check', 16));
+    button.title = 'Copied';
+    button.setAttribute('aria-label', 'CLI install commands copied');
+    window.setTimeout(() => {
+      button.replaceChildren(iconEl('copy', 16));
+      button.title = 'Copy install commands';
+      button.setAttribute('aria-label', 'Copy CLI install commands');
+    }, 1400);
+  } catch {
+    button.title = 'Could not copy';
+    button.setAttribute('aria-label', 'Could not copy CLI install commands');
+  }
+}
+
 function closeHistory() {
   if (panelKind === 'history') closePanel();
 }
@@ -2145,6 +2178,7 @@ function wire() {
   $('#open-settings').addEventListener('click', openSettings);
   $('#open-history').addEventListener('click', openHistory);
   $('#open-about').addEventListener('click', openAbout);
+  $('#copy-cli-install').addEventListener('click', copyCliInstallCommands);
   $('#close-panel')?.addEventListener('click', closePanel);
   $('#key-gate-form').addEventListener('submit', saveGateKey);
   $('#save-settings').addEventListener('click', saveSettingsFromModal);

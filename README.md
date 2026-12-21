@@ -31,7 +31,7 @@ Requirements: **Node.js ≥ 22.6** (Node 26 is used in development; it runs Type
 
 ```bash
 # install dev dependencies (TypeScript types only; the app has zero runtime deps)
-bun install        # or: npm install
+bun install
 
 # start the server (defaults to http://127.0.0.1:3000)
 bun start          # or: node src/server.ts
@@ -47,8 +47,8 @@ The CLI runs the scan controller on your computer and uses the same disposable C
 ```bash
 git clone https://github.com/Coobyk/securesand.git
 cd securesand
-npm install
-npm link
+bun install
+bun link
 export COMPUTE_API_KEY='csk_…'
 securesand sharkdp/fd
 ```
@@ -185,7 +185,7 @@ The end-to-end test spins up a mock ComputeSDK API server that emulates `POST /s
 
 - **Heuristic verdicts**: a `clean` verdict is not a guarantee — artifacts can behave differently based on environment, timing, or user interaction, and static rules/decoy detection are not exhaustive.
 - **No browser rendering**: HTML artifacts are statically inspected but not opened in a browser, so client-side-only behavior is not observed.
-- **Local CLI**: `npm link` installs the `securesand` command from a clone; scans use the local Node backend and the configured ComputeSDK sandbox.
+- **Local CLI**: `bun link` installs the `securesand` command from a clone; scans use the local Node backend and the configured ComputeSDK sandbox.
 - **LLM optional**: without an LLM key the analyst is deterministic; with a key the LLM only adds narrative and tool-driven probing, while the verdict remains evidence-based.
 - **Sandbox images vary by provider**: SecureSand installs missing `strace`/`tcpdump` and creates an unprivileged user when it has root, but package installation requires the sandbox to have network access and a supported package manager. If `strace` cannot be installed, the scan still runs with snapshot/static evidence and says so in the logs.
 - **Hosted runtime limits**: on Cloudflare Workers Free, a scan shares the per-request 10 ms CPU and 50-subrequest budgets. Deterministic scans fit; long LLM agent runs may hit the subrequest cap, so Workers Paid is recommended if you use the LLM analyst heavily. If the Worker is interrupted before its idle reaper runs, the sandbox is still bounded by its ComputeSDK lifetime timeout (up to ~8 minutes) rather than leaking indefinitely.
