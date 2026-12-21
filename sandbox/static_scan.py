@@ -53,7 +53,10 @@ PATTERNS = [
      r"(?i)(/dev/tcp/|nc\s+(-[a-z]+\s+)*-e\b|ncat\s+.*-e|socat\s+.*exec|bash\s+-i\s+>&|mkfifo\s+/tmp/)"),
     ("persistence", "high", "persistence",
      "Writes to shell startup files, cron, systemd or SSH keys",
-     r"(?i)(>>?|tee|cp|mv|echo|cat)[^\n]*(\.bashrc|\.bash_profile|\.profile|\.zshrc|\.zprofile|\.config/autostart|/etc/systemd|/etc/rc\.local|authorized_keys|crontab)"),
+     # Keep this contextual and bounded. The previous `>?` alternative matched
+     # any `>` in minified JavaScript, then scanned the rest of the whole line
+     # for a `.profile` string, reporting persistence writes that never existed.
+     r"(?i)(?:\b(?:tee|cp|mv|echo|cat|printf)\b[^\n]{0,200}(?:\.bashrc|\.bash_profile|\.profile|\.zshrc|\.zprofile|\.config/autostart|/etc/systemd|/etc/rc\.local|/etc/cron|/var/spool/cron|authorized_keys|crontab)|(?:^|[\s;])(?:>>?|1>>?)\s*[^\n]{0,200}(?:\.bashrc|\.bash_profile|\.profile|\.zshrc|\.zprofile|\.config/autostart|/etc/systemd|/etc/rc\.local|/etc/cron|/var/spool/cron|authorized_keys|crontab))"),
     ("crontab_use", "medium", "persistence",
      "Modifies crontab",
      r"(?i)\bcrontab\s+-"),
