@@ -1,7 +1,7 @@
 import { analyzeEvidence, buildLlmEvidenceBrief } from './analyze.ts';
 import { runLlmAgent, type AgentRuntime, type AgentRunResult } from './agent.ts';
 import { ComputeClient, ComputeError, shellQuote } from './compute.ts';
-import { resolveInput, InputError } from './input.ts';
+import { extractRemotePipeInstaller, resolveInput, InputError } from './input.ts';
 import { llmChat, parseJsonLoose } from './llm.ts';
 import type {
   AgentTranscriptStep,
@@ -423,6 +423,7 @@ echo "user=$TARGET_USER home=$TARGET_HOME strace=$(command -v strace || echo mis
     // ----- fetch artifact -----
     phase('fetch', 'Fetching artifact into sandbox', 'start', resolved.label);
     let fetchOut = '';
+    let remoteInstallerSource: string | null = null;
     try {
       if (resolved.fetch.mode === 'git') {
         const url = resolved.fetch.url!;
@@ -472,11 +473,22 @@ ls -la /workspace/artifact | head -n 25`;
         fetchOut = r.stdout;
         if (r.exitCode !== 0) throw new Error(`download failed: ${(r.stderr || r.stdout).slice(-400)}`);
       } else {
-        // paste or command: write the script text directly
-        const target = `/workspace/artifact/${resolved.fetch.path || 'script.sh'}`;
-        await client.writeFile(sbId, target, resolved.fetch.content || '', true);
-        touch();
-        fetchOut = `wrote ${target}`;
+        const command = resolved.fetch.content || '';
+        const remoteInstaller = resolved.fetch.mode === 'command' ? extractRemotePipeInstaller(command) : null;
+        if (remoteInstaller) {
+          // Download the installer as source, without piping it to a shell.
+          // Static scan and the monitored execution then use this same file.
+          const r = await runBash(remoteInstaller.downloadCommand, 90_000);
+          if (r.exitCode !== 0) throw new Error(`installer download failed: ${(r.stderr || r.stdout).slice(-400)}`);
+          remoteInstallerSource = remoteInstaller.sourceUrl;
+          fetchOut = `downloaded remote installer to /workspace/artifact/${remoteInstaller.path}\n${r.stdout}`;
+        } else {
+          // paste or other command: write the script text directly
+          const target = `/workspace/artifact/${resolved.fetch.path || 'script.sh'}`;
+          await client.writeFile(sbId, target, command, true);
+          touch();
+          fetchOut = `wrote ${target}`;
+        }
       }
     } catch (e: any) {
       const message = `Could not fetch artifact: ${e?.message || e}`;
@@ -509,6 +521,16 @@ ls -la /workspace/artifact | head -n 25`;
       log('warn', `Static scan error: ${e?.message || e}`);
     }
     if (staticScan) {
+      if (remoteInstallerSource) {
+        staticScan.urls.unshift({ url: remoteInstallerSource, file: 'command.sh (remote installer source)' });
+        try {
+          const sourceHost = new URL(remoteInstallerSource).hostname.toLowerCase();
+          if (!staticScan.domains.includes(sourceHost)) staticScan.domains.unshift(sourceHost);
+        } catch {
+          // Source URL was accepted by the HTTP client; the hostname is supplemental metadata.
+        }
+        log('info', `Remote installer source saved and inspected: ${remoteInstallerSource}`);
+      }
       log(
         'info',
         `Static scan: ${staticScan.total_files} file(s), kind=${staticScan.primary_kind}, ${staticScan.patterns.length} pattern group(s), ${staticScan.urls.length} URL(s)`,

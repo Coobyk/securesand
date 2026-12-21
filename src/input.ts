@@ -128,6 +128,23 @@ export function resolveInput(rawInput: string): ResolvedInput {
   };
 }
 
+/**
+ * Recognize the common `curl|wget URL | sh` installer form so the downloaded
+ * source can be inspected before SecureSand executes it in the sandbox.
+ */
+export function extractRemotePipeInstaller(input: string): { downloadCommand: string; path: string; sourceUrl: string } | null {
+  const match = input.match(/^\s*((?:curl|wget)\b[^|;&]*?)\s*\|\s*(?:sudo\s+)?(?:bash|sh|zsh|dash)\s*$/i);
+  const url = match?.[1].match(/https?:\/\/[^\s'"<>]+/i)?.[0];
+  // Don't evaluate shell substitutions or redirections during the pre-scan
+  // download step. Unsupported command forms keep the regular sandbox path.
+  if (!match || !url || /[\r\n;$`()<>\\]/.test(match[1])) return null;
+  return {
+    downloadCommand: `${match[1].trim()} | tee /workspace/artifact/install.sh >/dev/null && test -s /workspace/artifact/install.sh`,
+    path: 'install.sh',
+    sourceUrl: url,
+  };
+}
+
 export class InputError extends Error {}
 
 export function detectInputKindPreview(rawInput: string): { kind: InputKind; label: string } | null {
