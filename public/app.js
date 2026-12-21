@@ -2178,7 +2178,9 @@ function wire() {
   $('#open-settings').addEventListener('click', openSettings);
   $('#open-history').addEventListener('click', openHistory);
   $('#open-about').addEventListener('click', openAbout);
-  $('#copy-cli-install').addEventListener('click', copyCliInstallCommands);
+  const copyInstallButton = $('#copy-cli-install');
+  copyInstallButton.replaceChildren(iconEl('copy', 16));
+  copyInstallButton.addEventListener('click', copyCliInstallCommands);
   $('#close-panel')?.addEventListener('click', closePanel);
   $('#key-gate-form').addEventListener('submit', saveGateKey);
   $('#save-settings').addEventListener('click', saveSettingsFromModal);
