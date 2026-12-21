@@ -444,17 +444,18 @@ export function initSandBackground() {
     const dt = Math.min(0.05, (now - lastTime) / 1000);
     lastTime = now;
 
+    if (spaceDownAt && !speedBoost && now - spaceDownAt >= EASTER_EGG_HOLD_MS) {
+      speedBoost = true;
+    }
+    const speedMultiplier = speedBoost ? EASTER_EGG_SPEED_MULTIPLIER : 1;
     spawnAcc += dt;
-    const spawnInterval = 1 / SPAWN_RATE;
+    const spawnInterval = 1 / (SPAWN_RATE * speedMultiplier);
     while (spawnAcc >= spawnInterval) {
       spawnAcc -= spawnInterval;
       spawnPasses();
     }
 
-    if (spaceDownAt && !speedBoost && now - spaceDownAt >= EASTER_EGG_HOLD_MS) {
-      speedBoost = true;
-    }
-    const fallStep = FALL_STEP / (speedBoost ? EASTER_EGG_SPEED_MULTIPLIER : 1);
+    const fallStep = FALL_STEP / speedMultiplier;
     fallAcc += dt;
     let steps = 0;
     const maxSteps = speedBoost ? 24 : 6;
