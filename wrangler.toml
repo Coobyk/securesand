@@ -1,0 +1,24 @@
+name = "securesand"
+main = "src/worker.ts"
+compatibility_date = "2026-10-18"
+compatibility_flags = ["nodejs_compat"]
+account_id = "bde77f9c2a0a3740e0f502b18fd5c2c6"
+workers_dev = true
+
+# Free plan caps external subrequests at ~50 (cannot raise via config).
+# Soft budget in ComputeClient + shorter agent loop keeps destroy working.
+# On Workers Paid you can add: [limits] cpu_ms = 300000 / subrequests = 10000
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+[[routes]]
+pattern = "securesand.coobyk.com"
+custom_domain = true
+
+[[rules]]
+type = "Text"
+globs = ["**/*.sh", "**/*.py"]
+fallthrough = true
