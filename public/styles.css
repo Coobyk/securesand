@@ -87,10 +87,11 @@ a { color: var(--amber); text-underline-offset: 2px; }
   pointer-events: none;
   transition: filter 0.35s ease, opacity 0.35s ease;
 }
-/* Dim sand while the analysis screen is up so it doesn’t compete for attention. */
-body:has(#live-section:not(.hidden)) .sand-bg {
-  opacity: 0.28;
-  filter: blur(2px) saturate(0.55) brightness(0.55);
+/* Keep the sand subdued throughout analysis and on its finished report. */
+body:has(#live-section:not(.hidden)) .sand-bg,
+body:has(#report-section:not(.hidden)) .sand-bg {
+  opacity: 0.24;
+  filter: blur(7px) saturate(0.4) brightness(0.25);
 }
 #app { position: relative; z-index: 1; }
 
