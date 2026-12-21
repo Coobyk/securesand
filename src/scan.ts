@@ -351,7 +351,7 @@ export async function runScan(opts: ScanOptions): Promise<ScanReport> {
     };
 
     // ----- upload monitoring scripts + decoys -----
-    phase('setup', 'Installing monitoring harness', 'start');
+    phase('setup', 'Preparing sandbox tools', 'start', 'checking for strace, tcpdump, and sudo');
     const idRes = await runCmd('id -u', 10_000);
     const isRoot = idRes.stdout.trim() === '0';
     const sudoPrefix = isRoot ? '' : 'sudo ';
@@ -373,8 +373,10 @@ need=""
 for t in strace tcpdump sudo; do command -v "$t" >/dev/null 2>&1 || need="$need $t"; done
 if [ -n "$need" ]; then
   if command -v apt-get >/dev/null 2>&1; then
-    $SUDO env DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1 || true
-    $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $need >/tmp/monitor/install.log 2>&1 || true
+    if ! $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $need >/tmp/monitor/install.log 2>&1; then
+      $SUDO env DEBIAN_FRONTEND=noninteractive apt-get update -qq >>/tmp/monitor/install.log 2>&1 || true
+      $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $need >>/tmp/monitor/install.log 2>&1 || true
+    fi
   elif command -v apk >/dev/null 2>&1; then
     $SUDO apk add --no-cache $need >/tmp/monitor/install.log 2>&1 || true
   elif command -v dnf >/dev/null 2>&1; then
@@ -401,6 +403,8 @@ echo "user=$TARGET_USER home=$TARGET_HOME strace=$(command -v strace || echo mis
     const boot = await runCmd(`bash -c ${shellQuote(bootstrap)}`, 120_000);
     log('info', `Sandbox bootstrap: ${(boot.stdout || boot.stderr).trim().slice(0, 400)}`);
     if (boot.exitCode !== 0) throw new ComputeError(`Could not prepare sandbox: ${boot.stderr.slice(0, 200)}`);
+    phase('setup', 'Sandbox tools ready', 'done', 'strace and tcpdump checked');
+    phase('setup', 'Uploading monitoring scripts', 'start', '4 harness files');
     const scriptFiles: Array<[string, string, boolean]> = [
       ['decoys.sh', '/tmp/monitor/decoys.sh', true],
       ['run_monitored.sh', '/tmp/monitor/run_monitored.sh', true],
@@ -415,6 +419,8 @@ echo "user=$TARGET_USER home=$TARGET_HOME strace=$(command -v strace || echo mis
       await client.writeFile(sbId, remotePath, content, executable);
       touch();
     }
+    phase('setup', 'Monitoring scripts uploaded', 'done');
+    phase('setup', 'Planting fake credentials', 'start');
     const decoys = await runCmd('/tmp/monitor/decoys.sh', 60_000);
     if (decoys.exitCode !== 0) {
       throw new ComputeError(`Could not plant decoys: ${decoys.stderr.slice(0, 300) || decoys.stdout.slice(0, 300)}`);
@@ -436,7 +442,7 @@ git clone --depth 1 --single-branch ${branchArg}-- ${shellQuote(url)} /tmp/fetch
 cp -a /tmp/fetch/repo/. /workspace/artifact/
 rm -rf /workspace/artifact/.git
 chmod -R u+rwX /workspace/artifact 2>/dev/null || true
-find /workspace/artifact -maxdepth 2 -not -path '*/.git/*' | head -n 40`;
+find /workspace/artifact -maxdepth 2 -not -path '*/.git/*' | sed -n '1,40p'`;
         const r = await runBash(script, 110_000);
         fetchOut = r.stdout;
         if (r.exitCode !== 0) throw new Error(`git clone failed: ${(r.stderr || r.stdout).slice(-400)}`);
