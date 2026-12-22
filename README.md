@@ -21,6 +21,7 @@
   - A before/after filesystem snapshot catches new, modified, and deleted files outside and inside the workspace.
   - Decoy credentials (SSH keys, AWS/GCP/Docker/Kube configs, browser cookies, `.env`, shell history, wallets) are planted in the sandbox home and tagged with `SECURESANDCANARY`, so reading or uploading them is unambiguous evidence.
 - **LLM analyst agent (optional)**: an OpenAI-compatible tool-calling loop can inspect files, run the artifact under monitoring, start/stop background processes, review evidence, and write an analyst summary. If no LLM is configured, the key is rate-limited, or the request fails, SecureSand falls back to deterministic probes and a rule-based report.
+- **In-sandbox coding agent (optional, experimental)**: with **Let a coding agent explore and run it** enabled, SecureSand installs [OpenCode](https://opencode.ai) inside the disposable sandbox, points it at your configured LLM endpoint, and gives it a mission: read the project, install dependencies the way a developer would, run tests or the entrypoint, and report back. The agent and everything it spawns run under `strace`/`tcpdump`, so the report shows the commands it actually ran (from observed `execve`s, not self-report), files it touched, and network traffic. Its own state lives under `/tmp/monitor/agent-home`, and the LLM endpoint is excluded from "unknown endpoint" scoring. The agent's narrative is attached as `harness.transcript`/`harness.commands`. **The LLM key is present inside the sandbox while untrusted code runs**, so rotate it if the verdict is dangerous.
 - **Deterministic verdict engine**: indicators (canary exfiltration, credential reads, uploads, cloud metadata access, unknown endpoints, persistence, destructive commands, static code patterns, …) produce a severity-weighted score internally and a verdict: `clean`, `suspicious`, `dangerous`, or `inconclusive`. The UI presents these simply as **Safe**, **Questionable**, or **Unsafe**, with a short checklist and collapsed advanced details.
 - **Safe by construction**: the sandbox is destroyed immediately after evidence collection, with an idle reaper as a safety net (2 minutes after last interaction) and a hard **$0.10 per-scan cost cap** enforced from the quoted sandbox rate.
 - **Browser-only keys and history**: the Compute SDK API key, optional LLM key, settings, and up to 25 scan reports live in `localStorage`. Keys are sent only to the SecureSand backend handling the scan (your local server or the deployed Cloudflare Worker) and are never stored server-side.
@@ -53,7 +54,7 @@ export COMPUTE_API_KEY='csk_…'
 securesand sharkdp/fd
 ```
 
-Pass a URL, `owner/repo`, command, or script as the final argument. Use `securesand --json <input>` for a JSON report, or `securesand --help` for options. The key stays in your shell environment and is not saved by the CLI.
+Pass a URL, `owner/repo`, command, or script as the final argument. Use `securesand --json <input>` for a JSON report, or `securesand --agent <input>` to let a coding agent explore and run the project inside the sandbox (requires LLM env settings). See `securesand --help` for options. The key stays in your shell environment and is not saved by the CLI.
 
 ## Deploying
 
@@ -76,18 +77,19 @@ bun run deploy      # wrangler deploy
 - **Compute API base URL** (advanced): defaults to `https://platform.computesdk.com/api/v1`. Override per browser in Settings, or via `SECURESAND_COMPUTE_API_URL` / `COMPUTE_API_URL` for the backend. Useful for proxies or local mocks.
 - **LLM analyst**: presets for OpenCode Zen (default, free model `deepseek-v4.1-flash-free`, key optional), OpenRouter, OpenAI, **Groq** (`https://api.groq.com/openai/v1`, default `openai/gpt-oss-120b`), local Ollama, or any custom OpenAI-compatible endpoint. Set the preset to **Off — deterministic probes only** to skip the LLM entirely. Backend environment fallbacks: `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` / `GROQ_API_KEY` / `GROQ_MODEL` (and `LLM_PROVIDER`).
 - **Test buttons**: **Validate key** checks `/me` and quotes an `xsmall` sandbox rate; **Test LLM** sends a tiny completion request.
+- **Investigation mode → Let a coding agent explore and run it** (experimental): runs OpenCode inside the sandbox driven by the LLM endpoint above. Only available when an LLM is enabled; the scan budget expands to 7 minutes. The scan UI and report show a **Coding agent in sandbox** section with the model, endpoint, mission prompt, observed commands, and the agent's report.
 
 ## How a scan works
 
 1. **Resolve input** — `src/input.ts` classifies the text and builds a fetch plan (`git`, `http`, `paste`, or `command`).
 2. **Quote + create sandbox** — `ComputeClient.planSandbox()` uses `dryRun: true` to get the sandbox's per-second rate; the scan budget and sandbox lifetime are derived from the $0.10 cap and a 240 s ceiling.
-3. **Bootstrap** — the backend detects whether the sandbox is root or an unprivileged user, creates/uses an unprivileged `uno` user when possible, ensures `/workspace` exists, installs `strace`, `tcpdump`, and `sudo` via the sandbox's package manager when missing, and writes `/tmp/monitor/env.sh` describing the target user/home. This keeps the harness portable across ComputeSDK providers with different base images.
+3. **Bootstrap** — the backend detects whether the sandbox is root or an unprivileged user, creates/uses an unprivileged `uno` user when possible, ensures `/workspace` exists, installs `strace`, `tcpdump`, `curl`, and `sudo` via the sandbox's package manager when missing, and writes `/tmp/monitor/env.sh` describing the target user/home. This keeps the harness portable across ComputeSDK providers with different base images.
 4. **Upload harness** — `decoys.sh`, `run_monitored.sh`, `evidence.py`, and `static_scan.py` are written into `/tmp/monitor/` (base64 chunks over the command API, since the command endpoint has a 64 KB limit).
 5. **Plant decoys** — fake credentials and personal data are written into the sandbox home; the workspace gets a decoy `.env`.
-6. **Fetch artifact** — clone into `/workspace/artifact` (`git`), download and unpack/rename (`http`), or write the pasted script directly.
+6. **Fetch artifact** — clone into `/workspace/artifact` (`git`), download and unpack/rename (`http`), or write the pasted script directly. If coding-agent mode is on, OpenCode is installed before this step, while monitors are not yet armed, so its own install traffic is never attributed to the artifact.
 7. **Static scan** — inventories files, detects kind, extracts URLs/domains, previews text files, and matches suspicious patterns (remote pipe-to-shell, base64 execution, credential access, persistence, destructive commands, crypto miners, reverse shells, …), and suggests runnable entrypoints (`bash install.sh`, `npm install`, `python3 main.py`, …).
-8. **Baseline snapshot + monitors** — snapshot metadata for `/home`, `/root`, `/workspace`, `/etc`, `/usr/local/bin`, `/opt`, cron, and `/tmp`; start `tcpdump`.
-9. **Investigation** — either the LLM analyst agent (`src/agent.ts`) or the deterministic probe fallback (`src/scan.ts`) executes the artifact via `run_monitored.sh` under `strace`. Interactive installers get an automatic `printf 'y\ny\ny\ny\ny\n' | …` retry if they appear to prompt.
+8. **Baseline snapshot + monitors** — snapshot metadata for `/home`, `/root`, `/workspace`, `/etc`, `/usr/local/bin`, `/opt`, cron, and `/tmp`; start `tcpdump`. If the coding-agent mode is enabled, this is also where the agent's config (under `/tmp/monitor/agent-home`) and mission prompt are written, after static scan hints are available.
+9. **Investigation** — either the in-sandbox coding agent (`src/harness.ts`, when enabled), the LLM analyst agent (`src/agent.ts`), or the deterministic probe fallback (`src/scan.ts`) executes the artifact via `run_monitored.sh` under `strace`. Interactive installers get an automatic `printf 'y\ny\ny\ny\ny\n' | …` retry if they appear to prompt.
 10. **Evidence collection** — stop `tcpdump`, take the after snapshot, run `evidence.py` to parse strace/pcap/snapshots/canaries into JSON, and grab a strace excerpt.
 11. **Kaboom** — destroy the sandbox immediately (`DELETE /sandboxes/{id}`) and emit the `kaboom` event.
 12. **Analyze + report** — `src/analyze.ts` computes indicators, score, verdict, headline, and rule-based summary; optionally an LLM rewrites the headline/summary over the deterministic evidence brief (the verdict and score never come from the LLM). The report streams back over NDJSON and is saved to browser history.
@@ -104,6 +106,7 @@ src/
   compute.ts    ComputeSDK REST client (plan/create/command/destroy, chunked file upload)
   llm.ts        OpenAI-compatible chat client, presets, env config, loose JSON parsing
   agent.ts      LLM tool-calling analyst loop (list/read/inspect/run/background/evidence/finish)
+  harness.ts    In-sandbox coding agent (OpenCode) install, config, mission prompt, command
   analyze.ts    Deterministic rule engine, verdict scoring, LLM evidence brief
   types.ts      Shared types (Evidence, StaticScan, ScanReport, ScanEvent, …)
 
@@ -126,6 +129,7 @@ public/
 wrangler.toml   Cloudflare Worker + static assets + custom domain config
 
 tests/
+  harness.test.ts       OpenCode config/command/mission building
   input.test.ts         Input detection cases
   analyze.test.ts       Rule engine / verdict thresholds
   evidence.test.ts      evidence.py parsing with synthetic strace + packets
@@ -183,6 +187,7 @@ The end-to-end test spins up a mock ComputeSDK API server that emulates `POST /s
 
 ## Limitations
 
+- **Coding-agent mode is experimental and privileged**: the agent can do whatever a developer with shell access could do inside the sandbox, and your LLM API key is written to the sandbox config (under `/tmp/monitor/agent-home`, readable by the artifact user) while it runs. Install of OpenCode needs the sandbox to reach `opencode.ai` (or npm/bun registries as fallback); if install fails, SecureSand falls back to the LLM analyst or deterministic probes and says so in the report. Agent runs are slower and less deterministic than direct probes.
 - **Heuristic verdicts**: a `clean` verdict is not a guarantee — artifacts can behave differently based on environment, timing, or user interaction, and static rules/decoy detection are not exhaustive.
 - **No browser rendering**: HTML artifacts are statically inspected but not opened in a browser, so client-side-only behavior is not observed.
 - **Local CLI**: `bun link` installs the `securesand` command from a clone; scans use the local Node backend and the configured ComputeSDK sandbox.

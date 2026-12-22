@@ -101,6 +101,7 @@ function handleScan(request: Request, body: any, ctx: ExecutionContext): Respons
   const computeBaseUrl =
     typeof body.computeBaseUrl === 'string' && body.computeBaseUrl.trim() ? body.computeBaseUrl.trim() : undefined;
   const llm = resolveLlm(body);
+  const harness = body.harness === 'opencode' || body.harness === true ? 'opencode' : 'off';
 
   const encoder = new TextEncoder();
   const abort = new AbortController();
@@ -129,6 +130,7 @@ function handleScan(request: Request, body: any, ctx: ExecutionContext): Respons
         computeApiKey,
         computeBaseUrl,
         llm,
+        harness,
         emit,
         signal: abort.signal,
         skipLlm: !llm,

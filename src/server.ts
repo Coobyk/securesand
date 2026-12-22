@@ -129,6 +129,7 @@ async function handleScan(req: http.IncomingMessage, res: http.ServerResponse) {
   const computeBaseUrl =
     typeof body.computeBaseUrl === 'string' && body.computeBaseUrl.trim() ? body.computeBaseUrl.trim() : undefined;
   const llm = resolveLlm(body);
+  const harness = body.harness === 'opencode' || body.harness === true ? 'opencode' : 'off';
 
   setSecurityHeaders(res);
   res.writeHead(200, {
@@ -165,6 +166,7 @@ async function handleScan(req: http.IncomingMessage, res: http.ServerResponse) {
       computeApiKey,
       computeBaseUrl,
       llm,
+      harness,
       emit,
       signal: controller.signal,
       skipLlm: !llm,

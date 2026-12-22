@@ -196,6 +196,8 @@ export interface AnalysisInput {
   /** Commands that were actually attempted (including failed runs). */
   attemptedRuns?: number;
   agentObservations?: string[];
+  /** Hostname of the LLM endpoint the in-sandbox coding agent talked to. */
+  harnessEndpointHost?: string;
 }
 
 export interface AnalysisResult {
@@ -250,20 +252,35 @@ export function analyzeEvidence(input: AnalysisInput): AnalysisResult {
     indicators.push(ind);
   };
 
+  const HARNESS_PATH = /^\/tmp\/monitor(\/|$)/;
   const ev = evidence || ({} as Evidence);
-  const reads = (ev.sensitive_reads || []).filter((r) => r.success !== false);
+  const rawReads = (ev.sensitive_reads || []).filter((r) => r.success !== false);
+  const execs = ev.execs || [];
+  // Package managers read their own config (~/.npmrc, .yarnrc, ...) on every
+  // install; that is normal, so only score it when it cannot be attributed to
+  // a package-manager run.
+  const pkgManagerRuns = new Set<number>();
+  for (const e of execs) {
+    if (typeof e.run === 'number' && /(^|\/)(npm|pnpm|yarn|npx|bunx?|corepack)$/.test(e.path)) {
+      pkgManagerRuns.add(e.run);
+    }
+  }
+  const pkgConfigReadRe = /(^|\/)\.(npmrc|yarnrc(\.yml)?|pnpmrc|bunfig\.toml)$/i;
+  const pkgConfigReads = rawReads.filter(
+    (r) => pkgConfigReadRe.test(r.path) && typeof r.run === 'number' && pkgManagerRuns.has(r.run),
+  );
+  const reads = rawReads.filter((r) => !pkgConfigReads.includes(r));
   const uploads = ev.uploads || [];
   const canaries = ev.canary_hits || [];
   const endpoints = ev.endpoints || [];
   const http = ev.http || [];
-  const sysNew = ev.system_new || [];
-  const sysMod = ev.system_modified || [];
+  const sysNew = (ev.system_new || []).filter((p) => !HARNESS_PATH.test(p));
+  const sysMod = (ev.system_modified || []).filter((p) => !HARNESS_PATH.test(p));
   const wsNew = ev.workspace_new || [];
   const wsMod = ev.workspace_modified || [];
-  const deleted = ev.deleted_files || [];
-  const fileWrites = ev.file_writes || [];
+  const deleted = (ev.deleted_files || []).filter((p) => !HARNESS_PATH.test(p));
+  const fileWrites = (ev.file_writes || []).filter((w) => !HARNESS_PATH.test(w.path));
   const runs = ev.runs || [];
-  const execs = ev.execs || [];
   const dns = ev.dns_queries || [];
   const sni = ev.tls_sni || [];
 
@@ -298,6 +315,20 @@ export function analyzeEvidence(input: AnalysisInput): AnalysisResult {
         severe ? 'Credential harvesting behavior' : 'Read sensitive credential files',
         `The artifact opened ${paths.length} sensitive file${paths.length === 1 ? '' : 's'} (${reasons.join(', ')}). The sandbox is planted with fake credentials, so reading them is a strong sign the artifact hunts for secrets.`,
         reads.map((r) => `${r.path} (${r.reason})`),
+      ),
+    );
+  }
+
+  // 2b. Package-manager config reads are expected during a normal install
+  if (pkgConfigReads.length > 0) {
+    add(
+      makeIndicator(
+        'package_manager_config',
+        'info',
+        'context',
+        'Package manager read its own config file',
+        `npm/pnpm/yarn read ${Array.from(new Set(pkgConfigReads.map((r) => r.path))).join(', ')} during a package-manager run. That is normal install behavior and is not scored; it would only be a problem if the file content was uploaded somewhere.`,
+        pkgConfigReads.map((r) => `${r.path} (run #${r.run})`),
       ),
     );
   }
@@ -343,9 +374,12 @@ export function analyzeEvidence(input: AnalysisInput): AnalysisResult {
   }
 
   // 5. Unknown external endpoints (runtime)
+  const harnessHost = (input.harnessEndpointHost || '').toLowerCase().replace(/\.$/, '');
   const unknown = endpoints.filter((e) => {
     if (METADATA_IPS.has(e.ip)) return false;
     const hosts = e.hosts || [];
+    // The coding agent's own LLM endpoint is chosen by the user.
+    if (harnessHost && hosts.some((h) => h.toLowerCase().replace(/\.$/, '') === harnessHost)) return false;
     if (hosts.length > 0 && hosts.every((h) => isBenignHost(h))) return false;
     if (hosts.length === 0 && e.private) return false;
     // Private RFC1918 ranges are the sandbox's own network / infrastructure.
@@ -651,8 +685,10 @@ export function buildLlmEvidenceBrief(args: {
   evidence: Evidence;
   analysis: AnalysisResult;
   agentObservations?: string[];
+  harnessTranscript?: string;
+  harnessCommands?: Array<{ path: string; argv: string }>;
 }): string {
-  const { inputLabel, staticScan, evidence, analysis, agentObservations } = args;
+  const { inputLabel, staticScan, evidence, analysis, agentObservations, harnessTranscript, harnessCommands } = args;
   const lines: string[] = [];
   lines.push(`Artifact: ${inputLabel}`);
   lines.push(`Rule-based verdict: ${analysis.verdict} (score ${analysis.score}/100)`);
@@ -744,6 +780,18 @@ export function buildLlmEvidenceBrief(args: {
   }
   if ((evidence.deleted_files || []).length) {
     lines.push('Deleted files: ' + evidence.deleted_files.slice(0, 15).join(', '));
+  }
+  if (harnessCommands && harnessCommands.length) {
+    lines.push(
+      'In-sandbox coding agent commands observed (from strace):\n' +
+        harnessCommands
+          .slice(0, 40)
+          .map((c) => `- ${c.path} ${c.argv}`.trim().slice(0, 200))
+          .join('\n'),
+    );
+  }
+  if (harnessTranscript) {
+    lines.push('In-sandbox coding agent final report:\n' + harnessTranscript.slice(-4000));
   }
   const obs = agentObservations || [];
   if (obs.length) {

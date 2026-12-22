@@ -1,11 +1,22 @@
 import { analyzeEvidence, buildLlmEvidenceBrief } from './analyze.ts';
 import { runLlmAgent, type AgentRuntime, type AgentRunResult } from './agent.ts';
 import { ComputeClient, ComputeError, shellQuote } from './compute.ts';
+import {
+  buildAgentMission,
+  buildHarnessInstallScript,
+  harnessRunCommand,
+  parseHarnessInstallOutput,
+  stripAnsi,
+  writeHarnessFilesCommands,
+  type HarnessId,
+  type HarnessSetupResult,
+} from './harness.ts';
 import { extractRemotePipeInstaller, resolveInput, InputError } from './input.ts';
 import { llmChat, parseJsonLoose } from './llm.ts';
 import type {
   AgentTranscriptStep,
   Evidence,
+  HarnessReport,
   LlmConfig,
   SandboxInfo,
   ScanEvent,
@@ -16,6 +27,8 @@ import type {
 export const COST_CAP_USD = 0.1;
 export const IDLE_TIMEOUT_MS = 120_000;
 export const SCAN_BUDGET_MS = 240_000;
+/** Coding-agent runs need time to install the harness and explore the repo. */
+export const HARNESS_BUDGET_MS = 420_000;
 export const APP_VERSION = '0.1.0';
 
 const EMPTY_STATIC: StaticScan = {
@@ -61,6 +74,9 @@ export interface ScanOptions {
   emit: (ev: ScanEvent) => void;
   signal?: AbortSignal;
   skipLlm?: boolean;
+  /** Run an in-sandbox coding agent (OpenCode) that explores and executes the
+   * artifact. Requires a configured LLM endpoint. */
+  harness?: HarnessId | 'off' | 'auto';
   scanBudgetMs?: number;
   costCapUsd?: number;
   /** Optional pre-created client (tests). */
@@ -79,6 +95,16 @@ const snapshotFind = (sudo: string) => `${sudo}find /home /root /workspace /etc 
   -path '/tmp/systemd-private-*' -prune -o \\
   -path '/tmp/snap-private-tmp' -prune -o \\
   -printf '%p\\t%T@\\t%s\\n' > `;
+
+function base64Encode(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
@@ -139,7 +165,9 @@ export async function runScan(opts: ScanOptions): Promise<ScanReport> {
   const startedIso = new Date(startedAt).toISOString();
   const version = opts.version || APP_VERSION;
   const costCapUsd = opts.costCapUsd ?? COST_CAP_USD;
-  const scanBudgetMs = opts.scanBudgetMs ?? SCAN_BUDGET_MS;
+  const llmReady = Boolean(opts.llm && !opts.skipLlm);
+  const wantHarness = llmReady && (opts.harness === 'opencode' || opts.harness === 'auto');
+  const scanBudgetMs = opts.scanBudgetMs ?? (wantHarness ? HARNESS_BUDGET_MS : SCAN_BUDGET_MS);
   const signal = opts.signal;
   const throwIfAborted = () => {
     if (signal?.aborted) {
@@ -370,7 +398,7 @@ if [ "$(id -u)" != "0" ]; then SUDO="sudo"; fi
 $SUDO mkdir -p /workspace/artifact /tmp/monitor/runs 2>/dev/null || mkdir -p /workspace/artifact /tmp/monitor/runs 2>/dev/null || true
 $SUDO chown -R "$TARGET_USER" /workspace 2>/dev/null || true
 need=""
-for t in strace tcpdump sudo; do command -v "$t" >/dev/null 2>&1 || need="$need $t"; done
+for t in strace tcpdump sudo curl; do command -v "$t" >/dev/null 2>&1 || need="$need $t"; done
 if [ -n "$need" ]; then
   if command -v apt-get >/dev/null 2>&1; then
     if ! $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $need >/tmp/monitor/install.log 2>&1; then
@@ -411,13 +439,45 @@ echo "user=$TARGET_USER home=$TARGET_HOME strace=$(command -v strace || echo mis
       ['evidence.py', '/tmp/monitor/evidence.py', true],
       ['static_scan.py', '/tmp/monitor/static_scan.py', true],
     ];
-    for (const [localName, remotePath, executable] of scriptFiles) {
-      const content = opts.scripts?.[localName];
-      if (typeof content !== 'string') {
-        throw new ComputeError(`Sandbox script ${localName} is missing from this runtime.`);
-      }
-      await client.writeFile(sbId, remotePath, content, executable);
-      touch();
+    // Pack all harness scripts into one base64 bundle so upload costs a handful
+    // of requests instead of ~13 separate mkdir/chunk/finalize round trips.
+    // This matters on Cloudflare Workers' per-request subrequest limit.
+    const bundleJson = JSON.stringify(
+      Object.fromEntries(
+        scriptFiles.map(([localName]) => {
+          const content = opts.scripts?.[localName];
+          if (typeof content !== 'string') {
+            throw new ComputeError(`Sandbox script ${localName} is missing from this runtime.`);
+          }
+          return [localName, content];
+        }),
+      ),
+    );
+    const scriptPayload = base64Encode(bundleJson);
+    await runCmd('mkdir -p /tmp/monitor/runs && rm -f /tmp/monitor/bundle.b64 /tmp/monitor/bundle.json', 30_000);
+    for (let i = 0; i < scriptPayload.length; i += 48_000) {
+      await runCmd(`printf '%s' '${scriptPayload.slice(i, i + 48_000)}' >> /tmp/monitor/bundle.b64`, 30_000);
+    }
+    const unpackRes = await runBash(
+      `set -e
+cd /tmp/monitor
+base64 -d bundle.b64 > bundle.json
+rm -f bundle.b64
+python3 - <<'PY'
+import json, os
+data = json.load(open('/tmp/monitor/bundle.json'))
+for name, content in data.items():
+    path = '/tmp/monitor/' + name
+    with open(path, 'w') as f:
+        f.write(content)
+    os.chmod(path, 0o755)
+os.remove('/tmp/monitor/bundle.json')
+print('unpacked ' + ', '.join(sorted(data)))
+PY`,
+      30_000,
+    );
+    if (unpackRes.exitCode !== 0) {
+      throw new ComputeError(`Could not upload monitoring scripts: ${(unpackRes.stderr || unpackRes.stdout).slice(0, 300)}`);
     }
     phase('setup', 'Monitoring scripts uploaded', 'done');
     phase('setup', 'Planting fake credentials', 'start');
@@ -426,6 +486,46 @@ echo "user=$TARGET_USER home=$TARGET_HOME strace=$(command -v strace || echo mis
       throw new ComputeError(`Could not plant decoys: ${decoys.stderr.slice(0, 300) || decoys.stdout.slice(0, 300)}`);
     }
     phase('setup', 'Monitoring harness ready', 'done', 'decoy credentials planted');
+
+    // ----- optional coding-agent harness (installed before monitors so its own
+    // install/network activity is never attributed to the artifact) -----
+    let harnessSetup: HarnessSetupResult | null = null;
+    let harnessMission = '';
+    let harnessRunNo: number | undefined;
+    const harnessState: HarnessReport = { id: 'opencode', status: 'off' };
+    if (wantHarness && opts.llm) {
+      phase('harness', 'Installing coding agent', 'start', 'opencode');
+      try {
+        const installRes = await runCmd(buildHarnessInstallScript(), 150_000);
+        harnessSetup = parseHarnessInstallOutput(installRes.stdout);
+        if (!harnessSetup.ok) {
+          harnessSetup.error = (installRes.stderr || harnessSetup.error || 'install failed').slice(0, 400);
+          log('warn', `Coding agent install failed: ${harnessSetup.error}`);
+          harnessState.status = 'unavailable';
+          harnessState.error = harnessSetup.error;
+          phase('harness', 'Coding agent unavailable', 'error', harnessSetup.error.slice(0, 160));
+        } else {
+          harnessState.status = 'off';
+          harnessState.version = harnessSetup.version;
+          harnessState.model = opts.llm.model;
+          try {
+            harnessState.endpoint = new URL(opts.llm.baseUrl).hostname;
+          } catch {
+            // baseUrl not a URL — skip endpoint label
+          }
+          harnessState.note =
+            'Your LLM key was present inside the sandbox while untrusted code ran. If the verdict is dangerous, rotate that key.';
+          log('info', `Coding agent ready: opencode ${harnessSetup.version || '(unknown version)'} -> ${harnessState.endpoint || 'LLM endpoint'}`);
+          phase('harness', 'Coding agent ready', 'done', `opencode ${harnessSetup.version || ''}`.trim());
+        }
+      } catch (e: any) {
+        harnessSetup = { ok: false, error: e?.message || String(e) };
+        harnessState.status = 'unavailable';
+        harnessState.error = harnessSetup.error || 'setup failed';
+        log('warn', `Coding agent setup failed: ${harnessState.error}`);
+        phase('harness', 'Coding agent unavailable', 'error', harnessState.error.slice(0, 160));
+      }
+    }
 
     // ----- fetch artifact -----
     phase('fetch', 'Fetching artifact into sandbox', 'start', resolved.label);
@@ -556,6 +656,37 @@ ls -la /workspace/artifact | head -n 25`;
       phase('static', 'Static inspection unavailable', 'info');
     }
 
+    // ----- write the coding agent's config + mission (unmonitored) -----
+    if (wantHarness && opts.llm && harnessSetup?.ok) {
+      harnessMission = buildAgentMission({
+        label: resolved.label,
+        kind: resolved.kind,
+        staticScan,
+        timeoutSec: 150,
+      });
+      harnessState.mission = harnessMission;
+      try {
+        for (const cmd of writeHarnessFilesCommands({ llm: opts.llm, mission: harnessMission })) {
+          await runCmd(cmd, 30_000);
+        }
+        // The agent runs as the unprivileged target user (setpriv in
+        // run_monitored.sh), so it must own its HOME and be able to write
+        // session/cache files there.
+        if (isRoot) {
+          await runCmd(
+            `. /tmp/monitor/env.sh 2>/dev/null; chown -R "\${SECURESAND_USER:-root}" /tmp/monitor/agent-home 2>/dev/null || true; chmod 644 /tmp/monitor/agent-mission.txt 2>/dev/null || true`,
+            15_000,
+          );
+        }
+      } catch (e: any) {
+        harnessSetup = { ok: false, error: e?.message || String(e) };
+        harnessState.status = 'unavailable';
+        harnessState.error = harnessSetup.error || 'setup failed';
+        log('warn', `Could not configure the coding agent: ${harnessState.error}`);
+        phase('harness', 'Coding agent unavailable', 'error', harnessState.error.slice(0, 160));
+      }
+    }
+
     // ----- baseline snapshot + packet capture -----
     phase('monitor', 'Arming syscall + network monitors', 'start');
     const before = await runBash(`${snapshotFind(sudoPrefix)}/tmp/monitor/before.tsv 2>/dev/null || true\nwc -l < /tmp/monitor/before.tsv`, 45_000);
@@ -587,7 +718,7 @@ ls -la /workspace/artifact | head -n 25`;
       },
       runMonitored: async (command, timeoutSec = 45) => {
         ensureAgentRequestHeadroom(3);
-        const secs = Math.min(Math.max(Math.round(timeoutSec), 1), 120);
+        const secs = Math.min(Math.max(Math.round(timeoutSec), 1), 300);
         const before = await runCmd('cat /tmp/monitor/run_counter 2>/dev/null || echo 0', 10_000);
         const prevN = Number(before.stdout.trim()) || 0;
         const r = await runCmd(
@@ -749,7 +880,50 @@ ls -la /workspace/artifact | head -n 25`;
 
     const useLlm = Boolean(opts.llm && !opts.skipLlm);
     throwIfAborted();
-    if (useLlm) {
+    if (wantHarness && opts.llm && harnessSetup?.ok) {
+      agentState.mode = 'harness';
+      agentState.model = opts.llm.model;
+      const secs = Math.min(180, Math.max(45, Math.floor(remainingSeconds() - 45)));
+      if (secs < 45 || remainingCostUsd() <= 0.005) {
+        log('warn', 'Not enough time or budget left to run the coding agent; falling back.');
+        harnessState.status = 'failed';
+        harnessState.error = 'Not enough scan budget left to run the coding agent.';
+      } else {
+        phase('agent', 'Coding agent exploring the project', 'start', `${opts.llm.model} · ${secs}s`);
+        log('agent', `Starting in-sandbox coding agent (opencode, ${opts.llm.model}) for ${secs}s`);
+        emitStep({
+          kind: 'tool_call',
+          tool: 'harness',
+          title: `opencode run (${secs}s)`,
+          detail: harnessMission.slice(0, 900),
+        });
+        try {
+          const r = await runtime.runMonitored(harnessRunCommand(opts.llm).command, secs);
+          const clean = stripAnsi(r.stdout || '').trim();
+          harnessRunNo = r.runNo;
+          harnessState.status = 'ran';
+          harnessState.runNo = r.runNo;
+          harnessState.exitCode = r.exitCode;
+          harnessState.transcript = clean.slice(-24_000);
+          emitStep({
+            kind: 'tool_result',
+            tool: 'harness',
+            title: `Coding agent finished (exit ${r.exitCode})`,
+            output: clean.slice(-6000),
+          });
+          log('agent', `Coding agent finished with exit ${r.exitCode}`);
+          phase('agent', 'Coding agent finished', 'done', `${clean.split('\n').length} lines of transcript`);
+        } catch (e: any) {
+          harnessState.status = 'failed';
+          harnessState.error = e?.message || String(e);
+          log('warn', `Coding agent run failed: ${harnessState.error}`);
+          phase('agent', 'Coding agent failed', 'error', String(harnessState.error).slice(0, 160));
+        }
+      }
+    }
+    const harnessRan = harnessState.status === 'ran';
+    if (!harnessRan) {
+      if (useLlm) {
       phase('agent', 'Analyst agent investigating', 'start', `${opts.llm!.model}`);
       log('agent', `Starting LLM analyst agent (${opts.llm!.model} @ ${opts.llm!.baseUrl})`);
       let result: AgentRunResult | null = null;
@@ -808,8 +982,11 @@ ls -la /workspace/artifact | head -n 25`;
         }
         phase('agent', 'Analyst agent finished', 'done', `${result.testsPerformed.length} test${result.testsPerformed.length === 1 ? '' : 's'} · ${result.observations.length} observation${result.observations.length === 1 ? '' : 's'}`);
       }
+      } else {
+        await deterministic(opts.skipLlm ? undefined : 'no LLM configured');
+        agentState.transcript = [...transcript];
+      }
     } else {
-      await deterministic(opts.skipLlm ? undefined : 'no LLM configured');
       agentState.transcript = [...transcript];
     }
     emitCost(true);
@@ -858,13 +1035,38 @@ ls -la /workspace/artifact | head -n 25`;
       reaperTimer = null;
     }
 
+    // ----- attribute what the coding agent did (from observed execs, not its self-report) -----
+    if (harnessRunNo !== undefined) {
+      const seenCmds = new Set<string>();
+      const cmds: Array<{ path: string; argv: string }> = [];
+      for (const e of evidence.execs || []) {
+        if (e.run !== harnessRunNo) continue;
+        if (/^\/tmp\/monitor(\/|$)/.test(e.path)) continue;
+        const key = `${e.path}\u0000${e.argv}`;
+        if (seenCmds.has(key)) continue;
+        seenCmds.add(key);
+        cmds.push({ path: e.path, argv: e.argv });
+      }
+      harnessState.commands = cmds.slice(0, 200);
+      const interesting = cmds.filter((c) =>
+        /(^|\/)(bash|sh|zsh|npm|pnpm|yarn|npx|bun|node|python3?|pip3?|make|cargo|go)$/.test(c.path),
+      );
+      if (interesting.length > 0) {
+        agentState.testsPerformed = interesting
+          .map((c) => (c.argv || c.path).replace(/\s+/g, ' ').slice(0, 240))
+          .slice(0, 25);
+      }
+    }
+
     // ----- analysis + optional LLM summary -----
     phase('analyze', 'Analyzing evidence', 'start');
+    const harnessEndpointHost = harnessState.endpoint;
     const analysis = analyzeEvidence({
       evidence,
       staticScan,
       attemptedRuns: (evidence.runs || []).length || agentState.testsPerformed?.length || 0,
       agentObservations: agentState.observations,
+      harnessEndpointHost: harnessRan ? harnessEndpointHost : undefined,
     });
 
     let headline = analysis.headline;
@@ -880,6 +1082,8 @@ ls -la /workspace/artifact | head -n 25`;
           evidence,
           analysis,
           agentObservations: agentState.observations,
+          harnessTranscript: harnessRan ? harnessState.transcript : undefined,
+          harnessCommands: harnessRan ? harnessState.commands : undefined,
         });
         // A failed LLM fetch still consumes the Worker's invocation quota.
         client.subrequestCount += 1;
@@ -948,6 +1152,7 @@ ls -la /workspace/artifact | head -n 25`;
         runs: evidence.runs || [],
       },
       static: staticScan || { ...EMPTY_STATIC },
+      ...(wantHarness || harnessState.status !== 'off' ? { harness: harnessState } : {}),
       agent: agentState,
       timeline,
       sandbox: {

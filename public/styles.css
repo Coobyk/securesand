@@ -720,6 +720,14 @@ textarea#scan-input::placeholder {
 .sev-chip.high { color: #ff9558; background: rgba(255, 149, 88, 0.1); border-color: rgba(255, 149, 88, 0.25); }
 .sev-chip.medium { color: var(--amber-ink); background: var(--amber-soft); border-color: rgba(245, 179, 1, 0.25); }
 .sev-chip.low { color: var(--muted); background: var(--slate-soft); border-color: var(--line); }
+.sev-chip.info { color: var(--blue, #7bb8ff); background: rgba(123, 184, 255, 0.1); border-color: rgba(123, 184, 255, 0.25); }
+.warn-note { color: var(--amber-ink, #f5b301); }
+
+.check-row { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.check-row input { margin-top: 2px; width: 15px; height: 15px; accent-color: var(--accent, #e8b04a); flex: none; }
+.check-row span { display: flex; flex-direction: column; gap: 4px; }
+.check-row strong { font-size: 13px; font-weight: 550; color: var(--text); }
+.check-row em { font-style: normal; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .indicator-title { font-weight: 500; font-size: 13.5px; color: var(--text); }
 .indicator-desc { color: var(--muted); font-size: 12.5px; margin-top: 5px; line-height: 1.55; }
 .evidence-list {

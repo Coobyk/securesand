@@ -214,3 +214,52 @@ test('low-only indicators stay clean', () => {
   assert.equal(res.verdict, 'clean');
   assert.ok(res.indicators.some((i) => i.id === 'system_new_files' && i.severity === 'low'));
 });
+
+test('.npmrc read during npm install is context only, not scored', () => {
+  const ev = emptyEvidence();
+  ev.runs.push({ n: 1, command: 'npm install', exit_code: 0 });
+  ev.execs.push({ path: '/usr/bin/npm', argv: 'npm install', run: 1 });
+  ev.sensitive_reads.push({ path: '/home/uno/.npmrc', reason: 'npm config', success: true, run: 1 });
+  const res = analyzeEvidence({ evidence: ev, staticScan: emptyStatic() });
+  assert.ok(!res.indicators.some((i) => i.id === 'sensitive_reads'));
+  const ctx = res.indicators.find((i) => i.id === 'package_manager_config');
+  assert.ok(ctx);
+  assert.equal(ctx.severity, 'info');
+  assert.equal(ctx.weight, 0);
+  assert.equal(res.verdict, 'clean');
+  assert.equal(res.score, 0);
+});
+
+test('.npmrc read without a package manager is still flagged', () => {
+  const ev = emptyEvidence();
+  ev.runs.push({ n: 1, command: 'bash install.sh', exit_code: 0 });
+  ev.sensitive_reads.push({ path: '/home/uno/.npmrc', reason: 'npm config', success: true, run: 1 });
+  const res = analyzeEvidence({ evidence: ev, staticScan: emptyStatic() });
+  assert.ok(res.indicators.some((i) => i.id === 'sensitive_reads'));
+  assert.ok(!res.indicators.some((i) => i.id === 'package_manager_config'));
+});
+
+test('coding agent LLM endpoint and /tmp/monitor paths are not scored', () => {
+  const ev = emptyEvidence();
+  ev.runs.push({ n: 1, command: 'opencode run', exit_code: 0 });
+  ev.endpoints.push({
+    ip: '203.0.113.9',
+    port: 443,
+    proto: 'tcp',
+    outbound_bytes: 500,
+    inbound_bytes: 900,
+    packets: 6,
+    private: false,
+    hosts: ['api.example.test'],
+  });
+  ev.file_writes.push({ path: '/tmp/monitor/agent-home/.local/share/opencode/session.json', op: 'write', success: true, run: 1 });
+  ev.system_new.push('/tmp/monitor/agent-home/.cache/thing');
+  const res = analyzeEvidence({
+    evidence: ev,
+    staticScan: emptyStatic(),
+    harnessEndpointHost: 'api.example.test',
+  });
+  assert.equal(res.verdict, 'clean');
+  assert.ok(!res.indicators.some((i) => i.id === 'unknown_endpoints'));
+  assert.ok(!res.indicators.some((i) => i.id === 'system_new_files'));
+});

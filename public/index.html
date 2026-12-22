@@ -122,6 +122,18 @@
                 </div>
               </section>
 
+              <section class="settings-block">
+                <h3>Investigation mode</h3>
+                <label class="check-row" for="agent-harness">
+                  <input id="agent-harness" type="checkbox" autocomplete="off">
+                  <span>
+                    <strong>Let a coding agent explore and run it</strong>
+                    <em>Installs OpenCode inside the disposable sandbox with your LLM settings, then lets it read, set up, and run the project so its real behavior is captured. Slower, and your LLM key is present inside the sandbox while untrusted code runs.</em>
+                  </span>
+                </label>
+                <div id="agent-harness-hint" class="field-hint">Requires an LLM. Off by default.</div>
+              </section>
+
             </div>
 
             <div id="panel-history" class="panel-body">

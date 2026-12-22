@@ -23,9 +23,12 @@ function printHelp() {
 Usage:
   securesand <url|owner/repo|command|script>
   securesand --json <url|owner/repo|command|script>
+  securesand --agent <url|owner/repo|command|script>
   securesand --version
 
-Requires COMPUTE_API_KEY. Optional LLM settings: LLM_BASE_URL, LLM_MODEL, LLM_API_KEY.`);
+Requires COMPUTE_API_KEY. Optional LLM settings: LLM_BASE_URL, LLM_MODEL, LLM_API_KEY.
+--agent installs an OpenCode coding agent inside the sandbox and lets it explore
+and run the project (requires an LLM).`);
 }
 
 const args = process.argv.slice(2);
@@ -39,7 +42,8 @@ if (args.includes('--version') || args.includes('-v')) {
 }
 
 const jsonOutput = args.includes('--json');
-const input = args.filter((arg) => arg !== '--json').join(' ').trim();
+const harnessAgent = args.includes('--agent');
+const input = args.filter((arg) => arg !== '--json' && arg !== '--agent').join(' ').trim();
 if (!input) {
   printHelp();
   process.exit(2);
@@ -58,6 +62,7 @@ try {
     computeApiKey: process.env.COMPUTE_API_KEY || '',
     computeBaseUrl: process.env.SECURESAND_COMPUTE_API_URL || process.env.COMPUTE_API_URL,
     llm: llmFromEnv(),
+    harness: harnessAgent ? 'opencode' : 'off',
     scripts,
     signal: abort.signal,
     emit(event) {

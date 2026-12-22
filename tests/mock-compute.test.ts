@@ -181,6 +181,9 @@ function startMockCompute() {
       }
       if (cmd === 'mkdir -p /tmp/monitor/runs /workspace/artifact') return out('');
       if (cmd === '/tmp/monitor/decoys.sh') return out('decoys ready\n');
+      if (cmd.includes('https://opencode.ai/install')) {
+        return out('2.6.7\nOPENCODE_READY=/tmp/monitor/agent-home/.opencode/bin/opencode\n');
+      }
       if (cmd.includes('/tmp/monitor/run_monitored.sh')) {
         state.runCounter++;
         const timeoutMatch = cmd.match(/run_monitored\.sh (\d+)/);
@@ -362,6 +365,47 @@ test('end-to-end scan over mock ComputeSDK API streams events, destroys sandbox 
     // Snapshot diff used before/after files.
     assert.ok(mock.state.commands.some((c) => c.includes('before.tsv')));
     assert.ok(mock.state.commands.some((c) => c.includes('after.tsv')));
+  } finally {
+    await app.close();
+    await mock.close();
+  }
+});
+
+test('scan with the coding-agent harness runs OpenCode in the sandbox and reports what it did', async () => {
+  const mock = await startMockCompute();
+  const app = await startAppServer();
+  try {
+    const res = await fetch(`${app.url}/api/scan`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        input: '#!/usr/bin/env bash\necho hello\n',
+        computeApiKey: 'test-key',
+        computeBaseUrl: mock.url,
+        llm: { baseUrl: `${mock.url}/v1`, model: 'free-model' },
+        harness: 'opencode',
+      }),
+    });
+    assert.equal(res.status, 200);
+    const events = await readNdjson(res);
+    const reportEv = events.find((e) => e.type === 'report') as any;
+    assert.ok(reportEv, 'report event present');
+    const report = reportEv.report;
+
+    assert.equal(report.agent.mode, 'harness');
+    assert.ok(report.harness, 'harness report present');
+    assert.equal(report.harness.status, 'ran');
+    assert.equal(report.harness.version, '2.6.7');
+    assert.equal(report.harness.model, 'free-model');
+    assert.equal(report.harness.endpoint, '127.0.0.1');
+    assert.equal(report.harness.exitCode, 0);
+    assert.equal(report.harness.runNo, 1);
+    assert.match(report.harness.transcript || '', /done/);
+    assert.ok((report.harness.commands || []).some((c: any) => /curl/.test(c.path)));
+    assert.equal(report.verdict, 'dangerous');
+    assert.equal(report.sandbox.destroyed, true);
+    assert.ok(mock.state.commands.some((c) => c.includes('https://opencode.ai/install')));
+    assert.ok(mock.state.commands.some((c) => c.includes('opencode run --standalone --auto')));
   } finally {
     await app.close();
     await mock.close();

@@ -213,6 +213,21 @@ export interface AgentTranscriptStep {
   output?: string;
 }
 
+export interface HarnessReport {
+  id: string;
+  status: 'off' | 'ran' | 'failed' | 'unavailable';
+  version?: string;
+  model?: string;
+  endpoint?: string;
+  runNo?: number;
+  exitCode?: number;
+  mission?: string;
+  transcript?: string;
+  commands?: Array<{ path: string; argv: string }>;
+  note?: string;
+  error?: string;
+}
+
 export interface ScanReport {
   id: string;
   createdAt: string;
@@ -246,8 +261,10 @@ export interface ScanReport {
     runs: EvidenceRun[];
   };
   static: StaticScan;
+  /** Coding-agent harness run inside the sandbox (optional, experimental). */
+  harness?: HarnessReport;
   agent: {
-    mode: 'llm' | 'deterministic' | 'none';
+    mode: 'llm' | 'deterministic' | 'harness' | 'none';
     model?: string;
     transcript: AgentTranscriptStep[];
     notes?: string;

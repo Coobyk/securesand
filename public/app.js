@@ -56,6 +56,7 @@ const DEFAULT_SETTINGS = {
   computeBaseUrl: '',
   llmEnabled: true,
   llmPreset: 'opencode-zen',
+  agentHarness: false,
   llm: {
     provider: 'opencode-zen',
     baseUrl: FALLBACK_PRESETS['opencode-zen'].baseUrl,
@@ -109,6 +110,7 @@ const PHASE_PROGRESS = {
   input: [3, 8],
   sandbox: [10, 20],
   setup: [22, 32],
+  harness: [32, 34],
   fetch: [34, 45],
   static: [47, 56],
   monitor: [58, 64],
@@ -124,6 +126,7 @@ const PHASE_STATUS = {
   input: 'Checking input',
   sandbox: 'Starting sandbox',
   setup: 'Preparing sandbox',
+  harness: 'Installing coding agent',
   fetch: 'Fetching artifact',
   static: 'Inspecting files',
   monitor: 'Arming monitors',
@@ -1218,6 +1221,7 @@ async function startScan() {
     input: raw,
     computeApiKey: state.settings.computeApiKey.trim(),
     computeBaseUrl: (state.settings.computeBaseUrl || '').trim() || undefined,
+    harness: state.settings.agentHarness && state.settings.llmEnabled ? 'opencode' : 'off',
     ...buildLlmPayload(),
   };
 
@@ -1520,7 +1524,7 @@ function renderReport(report) {
     { id: 'network', label: 'Network', count: netCount },
     { id: 'files', label: 'Files', count: fileCount },
     { id: 'runs', label: 'Runs & processes', count: runCount },
-    { id: 'analyst', label: 'Analyst', count: agent.observations?.length || 0 },
+    { id: 'analyst', label: 'Analyst', count: (agent.observations?.length || 0) + (report.harness?.transcript ? 1 : 0) },
     { id: 'static', label: 'Static scan', count: staticCount },
     { id: 'logs', label: 'Raw logs', count: 0 },
   ];
@@ -1742,11 +1746,51 @@ function renderReport(report) {
       { class: 'footnote' },
       agent.mode === 'llm'
         ? `Analyst agent ran with ${agent.model || 'LLM'}. Observations are shown for context; the verdict is computed from hard evidence and static rules.`
-        : agent.mode === 'deterministic'
-          ? 'LLM analyst was not used. Deterministic probes executed the artifact and a rule-based engine produced this report.'
-          : 'No analyst agent ran.',
+        : agent.mode === 'harness'
+          ? `A coding agent (OpenCode${report.harness?.version ? ` ${report.harness.version}` : ''}) explored and ran the project inside the sandbox using ${report.harness?.model || 'your LLM'}. Its commands were monitored; the verdict comes from observed evidence.`
+          : agent.mode === 'deterministic'
+            ? 'LLM analyst was not used. Deterministic probes executed the artifact and a rule-based engine produced this report.'
+            : 'No analyst agent ran.',
     ),
   );
+  const harnessRun = report.harness;
+  if (harnessRun && harnessRun.status !== 'off') {
+    analystPanel.append(h('div', { class: 'subhead', text: 'Coding agent in sandbox' }));
+    const metaBits = [
+      `status: ${harnessRun.status}`,
+      harnessRun.model ? `model: ${harnessRun.model}` : '',
+      harnessRun.endpoint ? `endpoint: ${harnessRun.endpoint}` : '',
+      harnessRun.exitCode !== undefined ? `exit ${harnessRun.exitCode}` : '',
+    ].filter(Boolean);
+    analystPanel.append(h('div', { class: 'footnote', text: metaBits.join(' · ') }));
+    if (harnessRun.error) {
+      analystPanel.append(h('div', { class: 'error-banner', text: `Coding agent: ${harnessRun.error}` }));
+    }
+    if (harnessRun.note) {
+      analystPanel.append(h('div', { class: 'footnote warn-note', text: harnessRun.note }));
+    }
+    if ((harnessRun.commands || []).length > 0) {
+      analystPanel.append(h('div', { class: 'subhead', text: `Agent commands (${harnessRun.commands.length})` }));
+      analystPanel.append(
+        table(
+          ['Binary', 'Arguments'],
+          harnessRun.commands
+            .slice(0, 80)
+            .map((c) => [h('span', { class: 'mono', text: c.path }), h('span', { class: 'mono', text: truncate(c.argv || '', 180) })]),
+          { mono: [0] },
+        ),
+      );
+    }
+    if (harnessRun.transcript) {
+      analystPanel.append(h('div', { class: 'subhead', text: 'Agent report' }));
+      analystPanel.append(h('pre', { class: 'code-block', text: truncate(harnessRun.transcript, 12000) }));
+    }
+    if (harnessRun.mission) {
+      const fold = h('details', { class: 'fold' }, h('summary', { text: 'Agent mission prompt' }));
+      fold.append(h('pre', { class: 'code-block', text: harnessRun.mission }));
+      analystPanel.append(fold);
+    }
+  }
   if (agent.error) {
     analystPanel.append(h('div', { class: 'error-banner', text: `Agent note: ${agent.error}` }));
   }
@@ -1775,7 +1819,7 @@ function renderReport(report) {
     }
     analystPanel.append(fold);
   }
-  if (agent.mode !== 'llm' && (agent.transcript || []).length === 0 && !agent.notes) {
+  if (agent.mode !== 'llm' && agent.mode !== 'harness' && (agent.transcript || []).length === 0 && !agent.notes) {
     analystPanel.append(emptyNote('No analyst transcript was recorded.'));
   }
 
@@ -1958,6 +2002,7 @@ function updateLlmFieldsForPreset(presetId, fillDefaults) {
   if (extra) extra.classList.toggle('hidden', off || !custom);
   if (off) {
     hint.textContent = 'Deterministic probes only.';
+    syncHarnessToggle();
     return;
   }
   const p = state.presets[presetId];
@@ -1975,6 +2020,20 @@ function updateLlmFieldsForPreset(presetId, fillDefaults) {
     if (p.hint) bits.push(p.hint);
     if (presetId !== 'custom' && p.model) bits.push(`Model: ${p.model}`);
     hint.textContent = bits.join(' ');
+  }
+  syncHarnessToggle();
+}
+
+function syncHarnessToggle() {
+  const box = $('#agent-harness');
+  const hint = $('#agent-harness-hint');
+  if (!box) return;
+  const off = $('#llm-preset')?.value === 'off';
+  box.disabled = off;
+  if (hint) {
+    hint.textContent = off
+      ? 'Turn on an LLM analyst first — the coding agent needs a model to drive it.'
+      : 'Experimental. Installs OpenCode in the sandbox and lets it explore, set up, and run the project.';
   }
 }
 
@@ -2000,6 +2059,8 @@ function openSettings() {
   $('#llm-base').value = s.llm?.baseUrl || '';
   $('#llm-model').value = s.llm?.model || '';
   $('#llm-key').value = s.llm?.apiKey || '';
+  const harnessBox = $('#agent-harness');
+  if (harnessBox) harnessBox.checked = Boolean(s.agentHarness);
   setSecretVisibility($('#set-compute-key'), $('#toggle-compute-key'), false);
   setSecretVisibility($('#llm-key'), $('#toggle-llm-key'), false);
   // Pin catalog presets to current defaults (fixes stale Groq llama ids in localStorage).
@@ -2039,6 +2100,7 @@ function saveSettingsFromModal() {
     computeBaseUrl: state.settings.computeBaseUrl || '',
     llmEnabled: enabled,
     llmPreset: enabled ? preset : state.settings.llmPreset || 'opencode-zen',
+    agentHarness: enabled && Boolean($('#agent-harness')?.checked),
     llm,
   };
   persistSettings();
